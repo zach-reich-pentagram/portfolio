@@ -18,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Fetch posts
+        continue-on-error: true   # a broken token or account shouldn't block publishing; the site keeps its last posts
         env:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_API: ${{ vars.IG_API }}
