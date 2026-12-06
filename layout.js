@@ -68,7 +68,8 @@ const away = (t, c, r) => Math.hypot(Math.max(t.x - c, 0, c - (t.x + t.w - 1)), 
 // The arrangement: a rough bento on a grid. Each frame goes in the highest, leftmost free cell, so
 // frames interlock with no rows or columns running through. This only decides who touches whom;
 // measure() below works out the true sizes.
-function arrange(frames, { cols, size, irr, group, space = 0, seed, maxRows, min, unitPx = 1 }) {
+function arrange(frames, { cols, size, irr, group, space = 0, seed, maxRows, min, unitPx = 1, fitSteer = 1 }) {
+  const asks = f => f.width && f.width * (f.fit ? fitSteer : 1);   // px: the width a frame asks for, if any
   const sky = new Array(cols).fill(0), left = [...frames], tiles = [], placed = new Map();
   let blanks = 0;
   const chance = 1 - (1 - space) ** 3;   // posts only stand clear near certainty, so the slider's middle reaches there
@@ -97,9 +98,9 @@ function arrange(frames, { cols, size, irr, group, space = 0, seed, maxRows, min
       let pick = nearest <= near ? closest : first >= 0 ? first : closest;
       // A frame that asked for a width waits for a slot near that wide: something else goes here, or,
       // with nothing else left, empty space, until a wide enough slot comes up.
-      const waits = left[pick].width && run * unitPx < left[pick].width * 0.8;
+      const waits = asks(left[pick]) && run * unitPx < asks(left[pick]) * 0.8;
       if (waits && left.length > 1) pick = pick ? 0 : 1;
-      f = waits && left.length === 1 && blanks < 6 * frames.length ? blank() : left.splice(pick, 1)[0];
+      f = waits && left.length === 1 && blanks < 6 * frames.length ? { ...blank(), wait: true } : left.splice(pick, 1)[0];
     }
 
     // Up to 10× either way, weighted towards small so a few large frames stand among many little ones.
@@ -107,8 +108,8 @@ function arrange(frames, { cols, size, irr, group, space = 0, seed, maxRows, min
     // tall frame to one size and leave Irregularity nothing to do.
     const cap = maxRows * f.aspect, centre = Math.min(size, cap * 0.7);
     // Limits apply after the pick: applied to the range, the two ends stop moving and Scale goes dead.
-    const chosen = f.width ? f.width / unitPx : centre * 10 ** (irr * (2 * noise(seed, 'size' + f.id) ** 1.8 - 1));   // f.width: a frame that asks for its width, in px
-    const want = f.width ? Math.max(min, chosen) : Math.max(min, Math.min(chosen, Math.max(min, cap * (1 + 0.25 * irr))));
+    const chosen = f.width ? asks(f) / unitPx : centre * 10 ** (irr * (2 * noise(seed, 'size' + f.id) ** 1.8 - 1));   // f.width: a frame that asks for its width, in px
+    const want = asks(f) ? Math.max(min, chosen) : Math.max(min, Math.min(chosen, Math.max(min, cap * (1 + 0.25 * irr))));
 
     // A big frame needs a wide slot, and exact heights rarely line up to leave one. So the frames
     // along this slot's top are drawn down to a neighbour close by: only on the grid, as the true
@@ -232,9 +233,9 @@ export function pack(frames, { width, gap = 0, base, irr = 0, group = 0, space =
   // An arrangement's true sizes depend on who touches whom, so the size handed to arrange() is
   // steered towards that height from one try to the next. 0.6 sets how big 100% looks.
   const target = 0.6 * frames.reduce((sum, f) => sum + base * base / f.aspect, 0) / width;
-  let best = null, score = -Infinity, steer = 1;
+  let best = null, score = -Infinity, steer = 1, fitSteer = 1;
   for (let i = 0; i < 24; i++) {
-    const done = measure(arrange(frames, { cols, size: steer * base / u, irr: i ? Math.max(irr, 0.1) : irr, group, space, seed: seed + i, unitPx: u, min: cells, maxRows: Math.floor(maxH / u) }), cols, width, gap);
+    const done = measure(arrange(frames, { cols, size: steer * base / u, irr: i ? Math.max(irr, 0.1) : irr, group, space, seed: seed + i, unitPx: u, min: cells, maxRows: Math.floor(maxH / u), fitSteer }), cols, width, gap);
     const narrow = Math.min(...done.tiles.map(t => t.w));
     const tall = Math.max(...done.tiles.map(t => t.h)) / maxH - 1.25;  // the solve can grow a frame past its limit
     // Four corners meeting at a point can, very rarely, solve to frames that overlap or vanish: never use those
@@ -244,13 +245,70 @@ export function pack(frames, { width, gap = 0, base, irr = 0, group = 0, space =
     const posts = done.height * area(done.tiles.filter(t => !t.f.blank)) / area(done.tiles);
     const off = Math.abs(Math.log(posts / target));
     // a frame that asked for a width should get at least that, and not far more
-    const asked = done.tiles.reduce((p, t) => t.f.width ? p + Math.max(0, Math.log(t.f.width / t.w)) * 100 + Math.max(0, Math.log(t.w / t.f.width) - 0.7) * 10 : p, 0);   // narrower hurts; much wider, a little
-    const s = (clash ? -1e9 : 0) + (Math.min(narrow, min) - min) * 100 - done.rowed - Math.max(0, tall) * 10 - Math.max(0, off - 0.1) * 50 - asked;    // a frame's width comes first
+    // f.fit (a clicked frame): either way hurts the same, as focusOn() stretches the rest to make up the difference
+    const asked = done.tiles.reduce((p, t) => !t.f.width ? p : t.f.fit ? p + Math.abs(Math.log(t.f.width / t.w)) * 100 : p + Math.max(0, Math.log(t.f.width / t.w)) * 100 + Math.max(0, Math.log(t.w / t.f.width) - 0.7) * 10, 0);   // narrower hurts; much wider, a little
+    const holes = done.tiles.filter(t => t.f.wait).length * 20;   // space left while a wide frame waited: holes nobody asked for
+    const s = (clash ? -1e9 : 0) + (Math.min(narrow, min) - min) * 100 - done.rowed - Math.max(0, tall) * 10 - Math.max(0, off - 0.1) * 50 - asked - holes;    // a frame's width comes first
     if (s > score) { best = done; score = s; }
     if (s === 0) break;
     steer = Math.min(8, Math.max(1 / 8, steer * Math.sqrt(target / posts)));
+    const fit = done.tiles.find(t => t.f.fit);   // a clicked frame's width is steered the same way
+    if (fit) fitSteer = Math.min(4, Math.max(1 / 4, fitSteer * Math.sqrt(fit.f.width / fit.w)));
   }
   return best;
+}
+
+// A clicked frame at exactly the size asked for (w × h). The bento comes close but can't be exact, as
+// every frame's size follows from the page's width, so the rest is made up by stretching: the band of
+// rows the frame spans grows or shrinks to its height, pushing everything below down or up, and the
+// columns either side share out the change in its width. Every edge stays flush; frames in that band
+// or those columns crop a little (they're drawn with object-fit: cover). Too big a change in width
+// would squeeze the columns beside it to nothing, so then only the height is made exact.
+export function focusOn(tiles, height, f, w, h, width) {
+  const t = tiles.find(t => t.f === f);
+  if (!t) return { tiles, height };
+  const out = width - t.w, kx = out > 1 ? (width - w) / out : 0, ok = kx >= 0.5;
+  const nw = ok ? w : t.w, nx = ok ? t.x * kx : t.x;
+  const mapX = v => v <= t.x ? v * (nx / t.x || 0) : v >= t.x + t.w ? nx + nw + (v - t.x - t.w) * ((width - nx - nw) / (width - t.x - t.w) || 0) : nx + (v - t.x) * nw / t.w;
+  const mapY = v => v <= t.y ? v : v >= t.y + t.h ? v + h - t.h : t.y + (v - t.y) * h / t.h;
+  return {
+    tiles: tiles.map(o => {
+      const x = mapX(o.x), y = mapY(o.y);
+      return { ...o, x, y, w: mapX(o.x + o.w) - x, h: mapY(o.y + o.h) - y };
+    }),
+    height: height + h - t.h,
+  };
+}
+
+// The bento with frame f as tall as h px, or as wide as the page if that's less. A frame that wide
+// gets a band of its own, the frames before it packed above and those after it below; anything
+// narrower asks the bento for its width, and focusOn() makes the size exact.
+export function packFocus(frames, opts, f, h) {
+  const W = opts.width, gap = opts.gap ?? 0, w = Math.min(W, f.aspect * h);
+  h = w / f.aspect;
+  if (w < W - 0.5) {
+    // Late in the order, little is left to make a wide slot from, so the bento falls far short and
+    // the stretch would crop its neighbours hard. Then the frame moves a few places earlier, as
+    // often as it takes for the crop to stay small, and the try that crops least is kept.
+    const at = frames.indexOf(f), crop = r => r.tiles.reduce((m, t) => t.f.blank ? m + (t.f.wait ? 1 : 0) : Math.max(m, Math.abs(Math.log(t.w / t.h / t.f.aspect))), 0);
+    let best = null, worst = Infinity;
+    f.width = w; f.fit = true;
+    for (let k = 0; k < 8 && worst > 0.08; k++) {
+      const order = frames.filter(x => x !== f);
+      order.splice(Math.max(0, at - k * Math.max(2, Math.round(frames.length / 16))), 0, f);
+      const p = pack(order, opts), r = focusOn(p.tiles, p.height, f, w, h, W), c = crop(r);
+      if (c < worst) { best = r; worst = c; }
+    }
+    delete f.width; delete f.fit;
+    return best;
+  }
+  const i = frames.indexOf(f), part = (fs, k) => fs.length ? pack(fs, { ...opts, seed: opts.seed + k }) : null;
+  const above = part(frames.slice(0, i), 0), below = part(frames.slice(i + 1), 1);
+  const y = above ? above.height + gap : 0, under = y + h + gap;
+  return {
+    tiles: [...above?.tiles ?? [], { f, x: 0, y, w, h }, ...(below?.tiles ?? []).map(t => ({ ...t, y: t.y + under }))],
+    height: below ? under + below.height : y + h,
+  };
 }
 
 // ---------- the hover card's colour

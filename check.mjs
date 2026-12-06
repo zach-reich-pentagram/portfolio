@@ -1,6 +1,6 @@
 // node check.mjs — fails loudly if the grid or the caption parsing breaks.
 import assert from 'node:assert/strict';
-import { parseCaption, frameCaptions, parseRich, sequence, pack, maxFrameHeight, randomColour, inkOn } from './layout.js';
+import { parseCaption, frameCaptions, parseRich, sequence, pack, packFocus, maxFrameHeight, randomColour, inkOn } from './layout.js';
 
 // captions: first line is the title, the rest is the description
 assert.deepEqual(parseCaption('Title\nLine one\n\nLine two\n'), { title: 'Title', desc: 'Line one\n\nLine two' });
@@ -146,6 +146,21 @@ assert.notEqual(ids(5), ids(6));
     for (const a of real) { posts++; if (real.some(b => b !== a && shares(a, b))) touching++; }
   }
   assert.ok(touching / posts < 0.4, `at full negative space ${Math.round(100 * touching / posts)}% of posts still touch another`);
+}
+
+// A clicked frame: exactly as tall as asked (or the page's width), every frame still there, no holes or overlaps
+{
+  for (const [width, h] of [[1900, 1000], [1100, 800], [800, 1100], [390, 780]]) for (let seed = 1; seed <= 4; seed++) {
+    const frames = sequence(tall, { seed });
+    for (const f of frames.filter((_, i) => i % 7 === 0)) {
+      const { tiles, height } = packFocus(frames, { width, gap: 0, base: 120 + 0.14 * width, irr: 1, seed, maxH: h, min: 76 }, f, h);
+      const t = tiles.find(t => t.f === f), w = Math.min(width, f.aspect * h);
+      assert.ok(Math.abs(t.h - w / f.aspect) < 0.01 || Math.abs(t.h - h) < 0.01, `clicked frame ${t.h.toFixed(1)}px tall, not ${(w / f.aspect).toFixed(1)}, at ${width}`);
+      assert.equal(tiles.filter(t => !t.f.blank).length, frames.length, 'a click lost a frame');
+      assert.ok(tiles.every(t => t.w > 0 && t.h > 0 && t.x > -1e-6 && t.x + t.w < width + 1e-6), 'a click put a frame off the page');
+      assert.ok(Math.abs(tiles.reduce((a, t) => a + t.w * t.h, 0) - width * height) < 1e-3 * width * height, 'a click left a hole or an overlap');
+    }
+  }
 }
 
 console.log(`ok: ${runs} layouts, none cropped, ${rowed}/${checked} with a full-width seam, narrowest frame ${narrowest.toFixed(0)}px, tallest ${tallest.toFixed(0)}px; post spread ${g0.toFixed(1)} → ${g5.toFixed(1)} → ${g1.toFixed(1)} px as grouping rises`);

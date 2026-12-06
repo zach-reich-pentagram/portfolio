@@ -87,6 +87,7 @@
   a { color: inherit; }
   ::selection { background: var(--blue-ring); }
   :focus-visible { outline: 3px solid var(--blue-ring); outline-offset: 1px; border-radius: var(--radius-control); }
+  html { overflow-anchor: none; }   /* the page scrolls to a clicked post itself; the browser's own correction fights it */
   .app { min-height: 100vh; }
   .body { position: relative; padding: var(--margin) calc(var(--margin) + var(--side)); }
 
@@ -94,17 +95,16 @@
      Above the bento, in one line on every screen: your name at the left and Refresh at the right.
      The name, the buttons and About wear the hover card's colour, new with each load and each Refresh. */
   .rail { display: flex; flex-direction: column; gap: var(--gap); margin-bottom: var(--gap); }
-  .top { display: flex; align-items: stretch; justify-content: space-between; gap: var(--gap); }
+  .top { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--gap); }
+  .top > * { flex: 1 1 auto; }   /* the pills share the whole width between them; Refresh keeps its circle */
   .pill, .link { border-radius: 999px; background: var(--hover-bg) !important; color: var(--hover-ink) !important; padding: var(--head); white-space: nowrap; text-decoration: none; }
-  .name { flex: none; }
-  .top .link { margin-right: auto; }   /* only here when the bento had no gap for it: next to the name */
   #board .link { position: absolute; }
   /* Refresh: a circle as tall as the name (its width is set in the script), with a hit area past its edge for fingers */
   .top #refresh { flex: none; display: inline-flex; align-items: center; justify-content: center; position: relative; height: auto; padding: 0; border-radius: 50%; }
   .top #refresh::after { content: ""; position: absolute; inset: -8px; }
   #refresh svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .link:hover, .top #refresh:hover { background: #000000 !important; color: #ffffff !important; }   /* hovering a button turns it black */
-  /* About: in the bento like a post, the hover card's size and shape */
+  /* About: in the bento like a post, filling its slot as a post does */
   .about { position: absolute; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 10px 14px 12px; border-radius: var(--radius-glass); background: var(--hover-bg); color: var(--hover-ink); }
   .about h2 { font: inherit; }
   #tip .info b, .about h2, .top .name { font-weight: 530; }   /* a caption's first paragraph, About's heading and your name */
@@ -113,6 +113,8 @@
   #board { position: relative; }
   .tile { position: absolute; overflow: hidden; border-radius: var(--round); background: var(--fill-3); }
   .tile:focus-visible { border-radius: var(--round); outline-offset: 2px; }
+  /* a click: everything glides to its new place, only then, so sliders and resizing stay immediate */
+  #board.moving > * { transition: left var(--move) var(--ease), top var(--move) var(--ease), width var(--move) var(--ease), height var(--move) var(--ease); }
   .tile img, .tile video { display: block; width: 100%; height: 100%; object-fit: cover; }
   .empty { padding: 40px 0; text-align: center; }
 
@@ -327,6 +329,7 @@
   @media (prefers-reduced-motion: reduce) {
     #toast, #showUi, .btn, .seg button, .box, .box::after, .phead::after, .osc, .val.typein { transition: none; }
     .btn.rec::before { animation: none; }
+    #board.moving > * { transition: none; }
   }
 </style>
 <style id="typeStyle"></style>
@@ -364,7 +367,7 @@
     <main><div id="board" aria-label="Instagram posts"></div></main>
 
     <div id="preview" hidden><iframe id="frame" title="Site preview"></iframe></div>
-    <div class="float" id="tip" role="tooltip" hidden><div class="info"><b></b><div class="desc"></div></div></div>
+    <div class="float" id="tip" role="tooltip" tabindex="-1" hidden><div class="info"><b></b><div class="desc"></div></div></div>
     <div class="float" id="toast" role="status"></div>
     <button class="btn float" id="showUi" title="Show the controls (H or Esc)">Show UI</button>
 
@@ -376,7 +379,7 @@
       <button class="btn" data-hide-ui title="Hide the controls (H)">Hide UI</button>
       <button class="btn" id="exitDev">Exit</button>
     </div>
-    <div class="hint" data-dev-only hidden>Click a frame to edit its text · click any value to type it · H hides the controls</div>
+    <div class="hint" data-dev-only hidden>Click a frame to enlarge it and edit its text · click any value to type it · H hides the controls</div>
 
     <aside class="col" data-dev-only hidden aria-label="Advanced settings">
       <section class="panel">
@@ -392,7 +395,20 @@
         <div class="note">Visitors see what you set here, and can’t change it.</div>
       </section>
       <section class="panel">
-        <button class="phead" aria-expanded="false"><span class="badge">2</span><span>Type</span></button>
+        <button class="phead" aria-expanded="false"><span class="badge">2</span><span>Click</span></button>
+        <div class="rows" id="focusSliders"></div>
+        <div class="popup"><span class="plabel">Easing</span><span class="pwrap"><span class="pvalue"></span>
+          <select id="focusEase" aria-label="Easing">
+            <option value="cubic-bezier(0.16, 1, 0.3, 1)">Quick ease out</option>
+            <option value="cubic-bezier(0.33, 1, 0.68, 1)">Gentle ease out</option>
+            <option value="cubic-bezier(0.65, 0, 0.35, 1)">Ease in-out</option>
+            <option value="cubic-bezier(0.34, 1.56, 0.64, 1)">Overshoot</option>
+            <option value="linear">Linear</option>
+          </select></span></div>
+        <div class="note">A click makes a post this share of the window’s height (or the page’s width, if that’s less) and repacks the rest around it; another click puts it back. On phones and tablets the first tap shows the caption and the second enlarges.</div>
+      </section>
+      <section class="panel">
+        <button class="phead" aria-expanded="false"><span class="badge">3</span><span>Type</span></button>
         <div class="popup"><span class="plabel">Typeface</span><span class="pwrap"><span class="pvalue"></span>
           <select id="tyFont" aria-label="Typeface">
             <option value='-apple-system, "SF Pro Display", "Helvetica Neue", sans-serif'>SF Pro</option>
@@ -417,12 +433,12 @@
         <div class="note">A font you open is saved into the project when it's running from Start.command, then published with the site.</div>
       </section>
       <section class="panel">
-        <button class="phead" aria-expanded="false"><span class="badge">3</span><span>Colour</span></button>
+        <button class="phead" aria-expanded="false"><span class="badge">4</span><span>Colour</span></button>
         <div class="colorrow"><span class="plabel">Canvas</span><span class="cwrap"><span class="val"></span><label class="well"><span></span><input type="color" id="canvas" aria-label="Canvas colour"></label></span></div>
         <div class="note">Light and dark keep their own canvas colour; this changes whichever is showing.</div>
       </section>
       <section class="panel" id="postsPanel">
-        <button class="phead" aria-expanded="false"><span class="badge">4</span><span>Post text</span></button>
+        <button class="phead" aria-expanded="false"><span class="badge">5</span><span>Post text</span></button>
         <div class="popup"><span class="plabel">Post</span><span class="pwrap"><span class="pvalue"></span><select id="ovPost" aria-label="Post"></select></span></div>
         <input class="field" id="ovTitle" placeholder="Title" aria-label="Title">
         <textarea class="field" id="ovDesc" placeholder="Description" aria-label="Description" rows="6"></textarea>
@@ -430,7 +446,7 @@
         <div class="note">Write a link as [words](https://…). A bare URL links itself. Text here replaces the caption until you reset it.</div>
       </section>
       <section class="panel">
-        <button class="phead" aria-expanded="false"><span class="badge">5</span><span>Preview</span></button>
+        <button class="phead" aria-expanded="false"><span class="badge">6</span><span>Preview</span></button>
         <div class="seg small" id="previewSeg" role="group" aria-label="Preview size">
           <button class="on" data-w="0">Desktop</button><button data-w="820">Tablet</button><button data-w="390">Mobile</button>
         </div>
@@ -457,7 +473,7 @@
     </select></span></div>
 </div>
 <script type="module">
-import { frameCaptions, parseRich, sequence, pack, maxFrameHeight, randomColour, noise } from './layout.js';
+import { frameCaptions, parseRich, sequence, pack, packFocus, maxFrameHeight, randomColour, noise } from './layout.js';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const root = document.documentElement;
@@ -494,9 +510,10 @@ const HELVETICA = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 const SIDES = ['Top', 'Right', 'Bottom', 'Left'], DEVICES = { '': 'desktop', Tablet: 'tablet', Mobile: 'mobile' };
 const headerKeys = f => Object.fromEntries(Object.entries(DEVICES).flatMap(([d, name]) => SIDES.map(side => [`header${side}${d}`, f(side, name)])));
 const DEFAULTS = {
-  scale: 75, irregularity: 100, grouping: 0, space: 50, gap: 2, rounding: 10, roundingTablet: 8, roundingMobile: 6, side: 0, site: 2,
+  scale: 100, irregularity: 100, grouping: 0, space: 0, gap: 2, rounding: 10, roundingTablet: 8, roundingMobile: 6, side: 0, site: 2,
   ...headerKeys((side, name) => name === 'mobile' && (side === 'Top' || side === 'Bottom') ? 8 : 12),
   order: 'random', theme: 'light',
+  focusHeight: 100, focusSpeed: 400, focusEase: 'cubic-bezier(0.16, 1, 0.3, 1)',   // a clicked post: % of the window's height, ms, CSS easing
   type: {
     name: { font: HELVETICA, size: 16, leading: 1.01, tracking: -0.005, weight: 440, align: 'left', italic: false, features: '' },
   },
@@ -522,6 +539,7 @@ const SLIDERS = {
   roundingTablet: ['Corner rounding: tablet', 0, 60, 1, 'px'], roundingMobile: ['Corner rounding: mobile', 0, 60, 1, 'px'],
   ...headerKeys((side, name) => [`Header ${side.toLowerCase()}: ${name}`, 0, 60, 1, 'px']),
   side: ['Side padding', 0, 480, 1, 'px'], site: ['Site padding', 0, 80, 1, 'px'],
+  focusHeight: ['Height', 30, 100, 1, '%'], focusSpeed: ['Duration', 0, 1500, 10, 'ms'],
 };
 function sliderRow(key) {
   const [label, min, max, step, unit] = SLIDERS[key], d = document.createElement('div');
@@ -530,7 +548,7 @@ function sliderRow(key) {
     <input type="range" data-key="${key}" min="${Math.min(min, cfg[key])}" max="${Math.max(max, cfg[key])}" step="${step}" value="${cfg[key]}" aria-label="${label}">`;
   return d;
 }
-for (const key in SLIDERS) $('#devSliders').append(sliderRow(key));
+for (const key in SLIDERS) $(key.startsWith('focus') ? '#focusSliders' : '#devSliders').append(sliderRow(key));
 
 // slider fill and read-out follow the value (not while the read-out is being typed into)
 const fill = r => {
@@ -611,9 +629,9 @@ function layout() {
   const base = cfg.scale / 100 * (120 + 0.14 * W);
   const frames = sequence(posts, { order: cfg.order, group: cfg.grouping / 100, seed });
   frames.splice(Math.floor(noise(seed, 'about') * (frames.length + 1)), 0, about);
-  // About: the hover card's width, as tall as its words. The bento can't make a tile an exact width,
-  // so it's asked for a slot at least that wide whose shape leaves room for the words, and About sits
-  // at a random spot inside it, the rest of the slot left empty. Should no arrangement give a slot
+  // About: at least the hover card's width, and as tall as its words. The bento can't make a tile an
+  // exact width, so it's asked for a slot at least that wide whose shape leaves room for the words,
+  // and About fills it. Should no arrangement give a slot
   // that wide, a fresh one is tried; failing all of them, About takes the widest it got and scrolls.
   const aboutW = Math.min(W, 280);
   about.el.style.width = `${aboutW}px`; about.el.style.height = 'auto';
@@ -621,10 +639,12 @@ function layout() {
   about.aspect = aboutW / aboutH;   // so a slot at least aboutW wide is at least aboutH tall
   about.width = Math.min(W, aboutW * 1.1);
   let tiles, height, slot, widest = null;
+  const big = frames.includes(focused) && focused;
   for (let alt = 0; alt < 12; alt++) {
-    ({ tiles, height } = pack(frames, {
+    const opts = {
       width: W, gap, base, seed: seed + alt * 7919, group: cfg.grouping / 100, irr: cfg.irregularity / 100, space: cfg.space / 100, maxH: maxFrameHeight(cfg.scale, innerHeight), min: minFrame(),
-    }));
+    };
+    ({ tiles, height } = big ? packFocus(frames, opts, big, innerHeight * cfg.focusHeight / 100) : pack(frames, opts));
     slot = tiles.find(t => t.f === about);
     if (!widest || slot.w > widest.slot.w) widest = { tiles, height, slot };
     if (slot.w >= aboutW - 0.5) break;
@@ -635,9 +655,8 @@ function layout() {
     const s = t.f.el.style;
     s.left = `${t.x}px`; s.top = `${t.y}px`; s.width = `${t.w}px`; s.height = `${t.h}px`;
   }
-  const aw = Math.min(aboutW, slot.w), ah = Math.min(aboutH, slot.h), as = about.el.style;
-  as.width = `${aw}px`; as.height = `${ah}px`;
-  as.left = `${slot.x + noise(seed, 'aboutX') * (slot.w - aw)}px`; as.top = `${slot.y + noise(seed, 'aboutY') * (slot.h - ah)}px`;
+  const as = about.el.style;   // the whole slot, edge to edge like a post; its words scroll if it came out short
+  as.left = `${slot.x}px`; as.top = `${slot.y}px`; as.width = `${slot.w}px`; as.height = `${slot.h}px`;
   board.style.height = `${height}px`;
   // Each link goes at a random spot in a random gap big enough for it, new with every Refresh. With no
   // such gap (Negative space at 0, say) it waits in the header beside your name instead.
@@ -672,6 +691,8 @@ function apply() {
   c.canvas ? root.style.setProperty('--bg', c.canvas) : root.style.removeProperty('--bg');
   $('#typeStyle').textContent = Object.entries(cfg.type).filter(([k]) => SELECTOR[k]).map(([k, t]) => `${SELECTOR[k]} { font-family: ${t.font}; font-size: ${t.size}px; line-height: ${t.leading}; letter-spacing: ${t.tracking}em; font-weight: ${t.weight}; text-align: ${t.align}; font-style: ${t.italic ? 'italic' : 'normal'}; font-feature-settings: ${features(t.features)}; }`).join('\n');
   root.style.setProperty('--gap', `${cfg.gap}px`);
+  root.style.setProperty('--move', `${cfg.focusSpeed}ms`);
+  root.style.setProperty('--ease', cfg.focusEase);
   layoutSoon();
   sendToFrame();
 }
@@ -702,6 +723,7 @@ function showControls() {
   });
   $$('[data-order]').forEach(s => { s.value = cfg.order; showChoice(s); });
   $$('[data-theme-seg]').forEach(s => segSet(s, cfg.theme));
+  $('#focusEase').value = cfg.focusEase; showChoice($('#focusEase'));
   showWells(); showType();
 }
 
@@ -716,7 +738,8 @@ $$('[data-theme-seg]').forEach(s => s.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   cfg.theme = b.dataset.value; showControls(); touch();
 }));
-$('#refresh').addEventListener('click', () => { seed = crypto.getRandomValues(new Uint32Array(1))[0]; hideTip(); paintTip(); apply(); });
+$('#focusEase').addEventListener('change', e => { cfg.focusEase = e.target.value; touch(); });
+$('#refresh').addEventListener('click', () => { seed = crypto.getRandomValues(new Uint32Array(1))[0]; focused = null; hideTip(); paintTip(); apply(); });
 // Refresh is a circle: as wide as the pills are tall
 new ResizeObserver(() => { $('#refresh').style.width = `${$('.name').offsetHeight}px`; }).observe($('.name'));
 
@@ -854,18 +877,40 @@ board.addEventListener('focusin', e => { if (e.target.matches(':focus-visible'))
 board.addEventListener('focusout', e => { if (!tip.contains(e.relatedTarget)) { tip.classList.remove('live'); hideSoon(); } });
 addEventListener('scroll', hideTip, { passive: true });
 addEventListener('keydown', e => { if (e.key === 'Escape' && pinned()) hideTip(); });
-// A click pins the card where it is, so its links can be reached; a tap, having no hover, shows it
-// pinned on the frame. Clicking that frame again or anywhere else puts it away.
-// In dev mode a click picks that post in the Post text panel instead.
+// A click makes a frame as tall as the window and repacks the rest around it; clicking it again puts
+// it back. Phones and tablets have no hover, so there the first tap shows the caption, pinned on the
+// frame, and a second tap on the same frame enlarges it. In dev mode a click also picks that post in
+// the Post text panel.
+const twoStep = () => lastPointer === 'touch' || innerWidth < 1180;
 board.addEventListener('click', e => {
   const el = e.target.closest('.tile');
   if (!el) return hideTip();
   if (dev) pickPost(el.frame.post);
-  else if (el === tipTile && pinned()) hideTip();
-  else if (lastPointer === 'touch') pinTip(el);
-  else if (showTip(el)) { tipToCursor(e.clientX, e.clientY); tip.classList.add('live'); }
+  if (twoStep() && !(el === tipTile && pinned())) {
+    if (lastPointer === 'touch') pinTip(el);
+    else if (showTip(el)) { tipToCursor(e.clientX, e.clientY); tip.classList.add('live'); }
+    if (!tip.hidden) return;   // a frame with no caption goes straight to the next step
+  }
+  hideTip(); enlarge(el.frame);
 });
-tip.addEventListener('click', e => { if (dev && tipTile && !e.target.closest('a')) pickPost(tipTile.frame.post); });
+let focused = null, moving = 0;
+function enlarge(f) {
+  focused = focused === f ? null : f;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  board.classList.add('moving');
+  clearTimeout(moving); moving = setTimeout(() => board.classList.remove('moving'), cfg.focusSpeed + 50);
+  layout();
+  // the frame, centred in the window where it lands
+  const s = f.el.style, top = board.getBoundingClientRect().top + scrollY + parseFloat(s.top);
+  scrollTo({ top: top - (innerHeight - parseFloat(s.height)) / 2, behavior: still ? 'auto' : 'smooth' });
+}
+// the pinned card covers its frame, so a tap on the card is the second tap
+tip.addEventListener('click', e => {
+  if (!tipTile || e.target.closest('a')) return;
+  const f = tipTile.frame;
+  if (dev) pickPost(f.post);
+  hideTip(); enlarge(f);
+});
 function pickPost(p) {
   $('#ovPost').value = p.id; showOverride();
   const panel = $('#postsPanel');

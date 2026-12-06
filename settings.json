@@ -1,8 +1,8 @@
 {
-  "scale": 75,
+  "scale": 100,
   "irregularity": 100,
   "grouping": 0,
-  "space": 50,
+  "space": 0,
   "gap": 1.5,
   "rounding": 8,
   "roundingTablet": 6,
