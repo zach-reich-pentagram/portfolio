@@ -283,21 +283,28 @@ export function focusOn(tiles, height, f, w, h, width) {
 // The bento with frame f as tall as h px, or as wide as the page if that's less. A frame that wide
 // gets a band of its own, the frames before it packed above and those after it below; anything
 // narrower asks the bento for its width, and focusOn() makes the size exact.
-export function packFocus(frames, opts, f, h) {
+// near: where the frame's centre was across the page, in px, so it grows roughly where it stood.
+export function packFocus(frames, opts, f, h, near) {
   const W = opts.width, gap = opts.gap ?? 0, w = Math.min(W, f.aspect * h);
   h = w / f.aspect;
   if (w < W - 0.5) {
-    // Late in the order, little is left to make a wide slot from, so the bento falls far short and
-    // the stretch would crop its neighbours hard. Then the frame moves a few places earlier, as
-    // often as it takes for the crop to stay small, and the try that crops least is kept.
-    const at = frames.indexOf(f), crop = r => r.tiles.reduce((m, t) => t.f.blank ? m + (t.f.wait ? 1 : 0) : Math.max(m, Math.abs(Math.log(t.w / t.h / t.f.aspect))), 0);
+    // Each try is scored on how hard the stretch crops the other frames and how far the frame moves
+    // sideways; each is also tried mirrored, which costs nothing. Late in the order, little is left
+    // to make a wide slot from, so the frame also moves a few places earlier, and the seed changes.
+    const at = frames.indexOf(f), step = Math.max(2, Math.round(frames.length / 16));
+    const crop = r => r.tiles.reduce((m, t) => t.f.blank ? m + (t.f.wait ? 1 : 0) : Math.max(m, Math.abs(Math.log(t.w / t.h / t.f.aspect))), 0);
+    const moved = r => near == null ? 0 : 2 * Math.abs(r.tiles.find(t => t.f === f).x + w / 2 - near) / W;
+    const mirror = r => ({ ...r, tiles: r.tiles.map(t => ({ ...t, x: W - t.x - t.w })) });
     let best = null, worst = Infinity;
     f.width = w; f.fit = true;
-    for (let k = 0; k < 8 && worst > 0.08; k++) {
+    for (let k = 0; k < 10 && worst > 0.1; k++) {
       const order = frames.filter(x => x !== f);
-      order.splice(Math.max(0, at - k * Math.max(2, Math.round(frames.length / 16))), 0, f);
-      const p = pack(order, opts), r = focusOn(p.tiles, p.height, f, w, h, W), c = crop(r);
-      if (c < worst) { best = r; worst = c; }
+      order.splice(Math.max(0, at - (k >> 1) * step), 0, f);
+      const p = pack(order, { ...opts, seed: opts.seed + (k & 1) * 104729 }), r = focusOn(p.tiles, p.height, f, w, h, W);
+      for (const c of [r, mirror(r)]) {
+        const s = crop(c) + moved(c);
+        if (s < worst) { best = c; worst = s; }
+      }
     }
     delete f.width; delete f.fit;
     return best;
