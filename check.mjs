@@ -16,7 +16,11 @@ assert.deepEqual(frameCaptions(perFrame, 3).map(c => c.title), ['Maps', 'Maps', 
 const shared = 'Flowers\n\nThis program maps type to a 3D object.\n\nOctober 25, 2026';
 assert.deepEqual(frameCaptions(shared, 10), Array(10).fill(parseCaption(shared)));
 assert.deepEqual(frameCaptions(shared, 3), Array(3).fill(parseCaption(shared)));
-assert.deepEqual(frameCaptions(perFrame, 5), Array(5).fill(parseCaption(perFrame)));
+// more frames than captions (Instagram cut it short): the rest get the title alone
+assert.deepEqual(frameCaptions(perFrame, 5).map(c => c.desc), ['Shown: 9\nAbout.', 'Shown: 8\nAbout.', 'Shown: 7\nAbout.', '', '']);
+assert.deepEqual(frameCaptions(perFrame, 5).map(c => c.title), Array(5).fill('Maps'));
+// a paragraph that doesn't repeat the title stays with the caption before it
+assert.deepEqual(frameCaptions('Maps\nOne\n\nUPDATE: thanks\n\nMaps\nTwo', 2).map(c => c.desc), ['One\n\nUPDATE: thanks', 'Two']);
 assert.deepEqual(frameCaptions(perFrame, 1), [parseCaption(perFrame)]);
 assert.deepEqual(frameCaptions(undefined, 2), Array(2).fill({ title: '', desc: '' }));
 

@@ -17,14 +17,17 @@ export function parseCaption(caption = '') {
   return { title: title.trim(), desc: rest.join('\n').trim() };
 }
 
-// A carousel's caption can hold one caption per frame: as many paragraphs (split by blank lines)
-// as the post has frames, each starting with the same title line. Then each frame gets its own;
-// otherwise every frame shares the whole caption.
+// A carousel's caption can hold one caption per frame, in order, each starting with the same title
+// line. A paragraph (split by blank lines) that repeats the title starts the next frame's; one that
+// doesn't (an UPDATE, say) belongs to the caption before it. Instagram cuts captions at 2,200
+// characters, so later frames can be left without one: they show the title alone. A caption with
+// the title only once is shared by every frame.
 export function frameCaptions(caption = '', frames = 1) {
   const blocks = caption.trim().split(/\r?\n\s*\r?\n/).map(b => b.trim()).filter(Boolean);
-  const first = b => b.split(/\r?\n/)[0].trim();
-  const each = frames > 1 && blocks.length === frames && blocks.every(b => first(b) === first(blocks[0]));
-  return Array.from({ length: frames }, (_, i) => parseCaption(each ? blocks[i] : caption));
+  const first = b => b.split(/\r?\n/)[0].trim(), groups = [];
+  for (const b of blocks) groups.length && first(b) !== first(blocks[0]) ? groups[groups.length - 1] += '\n\n' + b : groups.push(b);
+  if (frames < 2 || groups.length < 2) return Array.from({ length: frames }, () => parseCaption(caption));
+  return Array.from({ length: frames }, (_, i) => groups[i] ? parseCaption(groups[i]) : { title: first(blocks[0]), desc: '' });
 }
 
 // Text to pieces of plain text and links: [label](https://…), or a bare URL. Only http(s) and
