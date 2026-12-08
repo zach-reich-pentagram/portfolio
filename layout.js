@@ -229,7 +229,7 @@ function measure({ tiles, rows }, cols, width, gap) {
 // The size of the rough grid follows the frame size asked for. An arrangement can solve to a frame
 // narrower than `min`, or have a seam right across; the next seed's sizes usually don't, so the
 // best of a few is kept.
-export function pack(frames, { width, gap = 0, base, irr = 0, group = 0, space = 0, seed = 1, maxH = Infinity, min = 1 }) {
+export function pack(frames, { width, gap = 0, base, irr = 0, group = 0, space = 0, seed = 1, maxH = Infinity, min = 1, tries = 24 }) {
   const cols = Math.max(6, Math.round((width + gap) / CELL)), u = (width + gap) / cols;
   const cells = Math.max(2, Math.ceil(min / u));
   // What Scale promises: frames' average area grows with its square, which fixes the page's height.
@@ -237,7 +237,7 @@ export function pack(frames, { width, gap = 0, base, irr = 0, group = 0, space =
   // steered towards that height from one try to the next. 0.6 sets how big 100% looks.
   const target = 0.6 * frames.reduce((sum, f) => sum + base * base / f.aspect, 0) / width;
   let best = null, score = -Infinity, steer = 1, fitSteer = 1;
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < tries; i++) {
     const done = measure(arrange(frames, { cols, size: steer * base / u, irr: i ? Math.max(irr, 0.1) : irr, group, space, seed: seed + i, unitPx: u, min: cells, maxRows: Math.floor(maxH / u), fitSteer }), cols, width, gap);
     const narrow = Math.min(...done.tiles.map(t => t.w));
     const tall = Math.max(...done.tiles.map(t => t.h)) / maxH - 1.25;  // the solve can grow a frame past its limit
@@ -286,39 +286,68 @@ export function focusOn(tiles, height, f, w, h, width) {
 // The bento with frame f as tall as h px, or as wide as the page if that's less. A frame that wide
 // gets a band of its own, the frames before it packed above and those after it below; anything
 // narrower asks the bento for its width, and focusOn() makes the size exact.
-// near: where the frame's centre was across the page, in px, so it grows roughly where it stood.
-export function packFocus(frames, opts, f, h, near) {
-  const W = opts.width, gap = opts.gap ?? 0, w = Math.min(W, f.aspect * h);
+export function packFocus(frames, opts, f, h, near = {}) {
+  // near: { x, y }, where on the page the frame's centre should land: x where it stood, y the middle of
+  // the window, so it grows in place and the page needs next to no scroll.
+  const W = opts.width, gap = opts.gap ?? 0, w = Math.min(W, f.aspect * h), wide = w >= W - 0.5;
   h = w / f.aspect;
-  if (w < W - 0.5) {
-    // Each try is scored on how hard the stretch crops the other frames and how far the frame moves
-    // sideways; each is also tried mirrored, which costs nothing. Late in the order, little is left
-    // to make a wide slot from, so the frame also moves a few places earlier, and the seed changes.
-    const at = frames.indexOf(f), step = Math.max(2, Math.round(frames.length / 16));
-    const crop = r => r.tiles.reduce((m, t) => t.f.blank ? m + (t.f.wait ? 1 : 0) : Math.max(m, Math.abs(Math.log(t.w / t.h / t.f.aspect))), 0);
-    const moved = r => near == null ? 0 : 2 * Math.abs(r.tiles.find(t => t.f === f).x + w / 2 - near) / W;
-    const mirror = r => ({ ...r, tiles: r.tiles.map(t => ({ ...t, x: W - t.x - t.w })) });
-    let best = null, worst = Infinity;
-    f.width = w; f.fit = true;
-    for (let k = 0; k < 10 && worst > 0.1; k++) {
-      const order = frames.filter(x => x !== f);
-      order.splice(Math.max(0, at - (k >> 1) * step), 0, f);
-      const p = pack(order, { ...opts, seed: opts.seed + (k & 1) * 104729 }), r = focusOn(p.tiles, p.height, f, w, h, W);
-      for (const c of [r, mirror(r)]) {
-        const s = crop(c) + moved(c);
-        if (s < worst) { best = c; worst = s; }
-      }
-    }
-    delete f.width; delete f.fit;
-    return best;
-  }
-  const i = frames.indexOf(f), part = (fs, k) => fs.length ? pack(fs, { ...opts, seed: opts.seed + k }) : null;
-  const above = part(frames.slice(0, i), 0), below = part(frames.slice(i + 1), 1);
-  const y = above ? above.height + gap : 0, under = y + h + gap;
-  return {
-    tiles: [...above?.tiles ?? [], { f, x: 0, y, w, h }, ...(below?.tiles ?? []).map(t => ({ ...t, y: t.y + under }))],
-    height: below ? under + below.height : y + h,
+  const rest = frames.filter(x => x !== f), n = rest.length, step = Math.max(2, Math.round(n / 16));
+  const crop = r => r.tiles.reduce((m, t) => t.f.blank ? m + (t.f.wait ? 1 : 0) : Math.max(m, Math.abs(Math.log(t.w / t.h / t.f.aspect))), 0);
+  const centre = r => { const t = r.tiles.find(t => t.f === f); return [t.x + t.w / 2, t.y + t.h / 2]; };
+  // x as near where it stood as the page's edges allow; drift the edges force costs nothing
+  const nx = near.x == null ? null : Math.min(Math.max(near.x, w / 2), W - w / 2);
+  const score = r => {
+    const [x, y] = centre(r);
+    const c = crop(r);   // past a third, cropping costs far more: no scroll saved is worth a squashed post
+    return c + 10 * Math.max(0, c - 0.3) + (nx == null ? 0 : 2 * Math.abs(x - nx) / W) + (near.y == null ? 0 : 4 * Math.abs(y - near.y) / h);
   };
+  const mirror = r => ({ ...r, tiles: r.tiles.map(t => ({ ...t, x: W - t.x - t.w })) });
+  const part = (fs, seed) => fs.length ? pack(fs, { ...opts, seed }) : null;
+  // The frame goes in at place i of the rest. Narrower than the page, it's packed with the others and
+  // the rows and columns round it stretch to make it exact; as wide as the page, it gets a band of its
+  // own between what comes before it and what comes after.
+  const build = (i, seed) => {
+    if (!wide) {
+      const order = [...rest]; order.splice(i, 0, f);
+      const p = pack(order, { ...opts, seed, tries: 8 });   // fewer each, so more places get tried
+      return focusOn(p.tiles, p.height, f, w, h, W);
+    }
+    const above = part(rest.slice(0, i), seed), below = part(rest.slice(i), seed + 1);
+    const y = above ? above.height + gap : 0, under = y + h + gap;
+    return {
+      tiles: [...above?.tiles ?? [], { f, x: 0, y, w, h }, ...(below?.tiles ?? []).map(t => ({ ...t, y: t.y + under }))],
+      height: below ? under + below.height : y + h,
+    };
+  };
+  // Its place in the order sets how far down it lands, about evenly, so the place is searched for like
+  // a root: each try narrows the range of places between one that landed too high and one too low, and
+  // aims at where the middle of the window falls between them. Where it lands also jumps about with the
+  // seed, so a place already tried gets the next seed, then the nearest place not yet tried. Each try
+  // is also scored mirrored, which costs nothing.
+  let best = null, worst = Infinity, i = frames.indexOf(f), lo = [0, -Infinity], hi = [n, Infinity];
+  const SEEDS = 4, tried = new Set(), start = performance.now();   // ponytail: a time budget; a slow machine gets fewer tries
+  const untried = i => {
+    for (let d = 0; d <= n; d++) for (const j of [i - d, i + d]) for (let s = 0; s < SEEDS; s++) if (j >= 0 && j <= n && !tried.has(j * SEEDS + s)) return [j, s];
+  };
+  if (!wide) { f.width = w; f.fit = true; }
+  for (let k = 0; k < 60 && worst > 0.1 && performance.now() - start < 150; k++) {
+    const next = untried(i);
+    if (!next) break;
+    const [j, s] = next;
+    tried.add(j * SEEDS + s);
+    const r = build(j, opts.seed + s * 104729);
+    for (const c of wide ? [r] : [r, mirror(r)]) {
+      const v = score(c);
+      if (v < worst) { best = c; worst = v; }
+    }
+    if (near.y == null) { i = Math.max(0, j - (s === SEEDS - 1 ? step : 0)); continue; }   // no target: earlier, for room
+    const y = centre(r)[1];
+    if (y < near.y) { if (j >= lo[0]) lo = [j, y]; } else if (j <= hi[0]) hi = [j, y];
+    const a = lo[1] === -Infinity ? [0, 0] : lo, b = hi[1] === Infinity ? [n, r.height] : hi;
+    i = Math.max(0, Math.min(n, Math.round(b[0] === a[0] ? a[0] : a[0] + (near.y - a[1]) / (b[1] - a[1] || 1) * (b[0] - a[0]))));
+  }
+  delete f.width; delete f.fit;
+  return best;
 }
 
 // ---------- the hover card's colour

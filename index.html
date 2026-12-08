@@ -635,13 +635,17 @@ function layout() {
   // and About fills it. Should no arrangement give a slot
   // that wide, a fresh one is tried; failing all of them, About takes the widest it got and scrolls.
   const aboutW = Math.min(W, 280);
-  about.el.style.width = `${aboutW}px`; about.el.style.height = 'auto';
-  const aboutH = about.el.offsetHeight;
+  // measured on a hidden copy: About itself may be mid-move, and would measure at the size it's leaving
+  const probe = about.el.cloneNode(true);
+  probe.style.cssText = `width: ${aboutW}px; height: auto; visibility: hidden; transition: none;`;
+  board.append(probe);
+  const aboutH = probe.offsetHeight;
+  probe.remove();
   about.aspect = aboutW / aboutH;   // so a slot at least aboutW wide is at least aboutH tall
   about.width = Math.min(W, aboutW * 1.1);
   let tiles, height, slot, widest = null;
   const big = frames.includes(focused) && focused;
-  for (let alt = 0; alt < (big ? 3 : 12); alt++) {   // packFocus tries many arrangements itself
+  for (let alt = 0; alt < (big ? 2 : 12); alt++) {   // packFocus tries many arrangements itself, for up to 150ms
     const opts = {
       width: W, gap, base, seed: seed + alt * 7919, group: cfg.grouping / 100, irr: cfg.irregularity / 100, space: cfg.space / 100, maxH: maxFrameHeight(cfg.scale, innerHeight), min: minFrame(),
     };
@@ -898,17 +902,20 @@ board.addEventListener('click', e => {
   hideTip(); enlarge(el.frame);
 });
 let focused = null, moving = 0;
-let focusNear = null;   // px: the clicked frame's centre across the page, so it grows roughly where it stood
+let focusNear = {};   // px on the board: where the clicked frame should land, so it grows in place
 function enlarge(f) {
   focused = focused === f ? null : f;
-  focusNear = parseFloat(f.el.style.left) + parseFloat(f.el.style.width) / 2;
+  // across, where it stands; down, the middle of the window, so the page barely scrolls
+  focusNear = { x: parseFloat(f.el.style.left) + parseFloat(f.el.style.width) / 2, y: innerHeight / 2 - board.getBoundingClientRect().top };
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   board.classList.add('moving');
   clearTimeout(moving); moving = setTimeout(() => board.classList.remove('moving'), cfg.focusSpeed + 50);
   layout();
-  // the frame, centred in the window where it lands
-  const s = f.el.style, top = board.getBoundingClientRect().top + scrollY + parseFloat(s.top);
-  scrollTo({ top: top - (innerHeight - parseFloat(s.height)) / 2, behavior: still ? 'auto' : 'smooth' });
+  // Grown, it fills the window, centred where it landed (near the middle, so little scroll). Back to
+  // its size, the page scrolls only if the frame would otherwise end up partly out of the window.
+  const s = f.el.style, top = board.getBoundingClientRect().top + scrollY + parseFloat(s.top), h = parseFloat(s.height);
+  const to = focused ? top - (innerHeight - h) / 2 : Math.min(Math.max(scrollY, top + h - innerHeight), top);
+  if (Math.abs(to - scrollY) > 1) scrollTo({ top: to, behavior: still ? 'auto' : 'smooth' });
 }
 // the pinned card covers its frame, so a tap on the card is the second tap
 tip.addEventListener('click', e => {
