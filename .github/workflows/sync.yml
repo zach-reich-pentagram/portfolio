@@ -1,5 +1,11 @@
 # Pulls new Instagram posts every few hours and publishes the site to GitHub Pages.
 # Needs a repository secret IG_TOKEN and a repository variable IG_API (see README.md).
+#
+# Build and deploy are separate jobs. GitHub lists a freshly uploaded artifact a moment after the
+# upload finishes, and deploy-pages looks for it only once, with no retry: in one job it looked in
+# the same second and sometimes found nothing ("No artifacts named github-pages"). So deploy also
+# waits until the artifact is listed, and tries a second time if the first fails. Each run attempt
+# names its artifact afresh, so a re-run never finds two with the same name.
 name: Sync and publish
 on:
   push: { branches: [main] }
@@ -10,13 +16,13 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  actions: read              # to see the run's artifacts while waiting for the upload
 concurrency: { group: pages, cancel-in-progress: false }
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
-    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Fetch posts
         continue-on-error: true   # a broken token or account shouldn't block publishing; the site keeps its last posts
         env:
@@ -24,13 +30,37 @@ jobs:
           IG_API: ${{ vars.IG_API }}
         run: python3 sync.py
       - name: Commit anything new
+        continue-on-error: true   # a push that loses a race shouldn't block publishing; the next run commits it
         run: |
           date +%Y-%m > .keepalive     # GitHub pauses schedules on a repo with no commits for 60 days
           git config user.name 'portfolio-sync'
           git config user.email 'portfolio-sync@users.noreply.github.com'
           git add -A posts.json media .keepalive
-          git diff --cached --quiet || { git commit -m 'Sync Instagram posts' && git push; }
-      - uses: actions/upload-pages-artifact@v3
-        with: { path: . }
+          git diff --cached --quiet || { git commit -m 'Sync Instagram posts' && { git push || { git pull --rebase && git push; }; }; }
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: ., name: 'github-pages-${{ github.run_attempt }}' }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url || steps.retry.outputs.page_url }}' }
+    steps:
+      # the newest attempt's upload: a re-run of just this job uses the build it's re-running after
+      - name: Wait until GitHub lists the upload
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for i in $(seq 30); do
+            a=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[] | select(.name | startswith("github-pages-"))] | max_by(.id) | .name // empty' || true)
+            [ -n "$a" ] && { echo "ARTIFACT=$a" >> "$GITHUB_ENV"; echo "$a listed after $(( (i - 1) * 10 ))s"; exit 0; }
+            sleep 10
+          done
+          echo "::error::no site upload listed after 5 minutes"; exit 1
       - id: deploy
-        uses: actions/deploy-pages@v4
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+        with: { artifact_name: '${{ env.ARTIFACT }}' }
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - id: retry
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        with: { artifact_name: '${{ env.ARTIFACT }}' }
